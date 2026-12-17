@@ -40,7 +40,7 @@ fun SearchTab(nav: Nav, returnFocus: ReturnFocus) {
     var query by rememberSaveable { mutableStateOf("") }
     var term by remember { mutableStateOf(query.trim()) }
     // One load for every term, so the last results stay up while the next ones come in.
-    val load = rememberLoad("search") { term.let { if (it.length < 2) SearchResponse() else api.search(it) } }
+    val load = rememberLoad("search", keep = false) { term.let { if (it.length < 2) SearchResponse() else api.search(it) } }
     LaunchedEffect(query) {
         delay(400)
         val next = query.trim()

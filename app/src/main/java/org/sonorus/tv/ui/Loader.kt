@@ -14,6 +14,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.lifecycle.compose.LifecycleResumeEffect
+import java.lang.ref.SoftReference
 import kotlinx.coroutines.CancellationException
 import org.sonorus.tv.data.errorMessage
 import org.sonorus.tv.ui.components.ErrorNote
@@ -28,10 +29,37 @@ class Load<T> internal constructor(
     val reload: () -> Unit,
 )
 
-/** Fetches once per [key] and hands the screen its data, an error or a spinner. */
+/**
+ * The last answer of each load, so going back shows a page at once, with the focus where it
+ * was, and refreshes it behind. Soft, so the runtime drops them before it runs short.
+ */
+object LoadCache {
+    private const val MAX = 16
+    private val entries = object : LinkedHashMap<List<Any?>, SoftReference<Any>>(MAX, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<List<Any?>, SoftReference<Any>>) =
+            size > MAX
+    }
+
+    @Synchronized
+    fun get(key: List<Any?>): Any? = entries[key]?.get()
+
+    @Synchronized
+    fun put(key: List<Any?>, value: Any) {
+        entries[key] = SoftReference(value)
+    }
+
+    @Synchronized
+    fun clear() = entries.clear()
+}
+
+/**
+ * Fetches once per [key] and hands the screen its data, an error or a spinner.
+ * [keep] = false for answers that must never be shown stale, like a player's resume point.
+ */
 @Composable
-fun <T> rememberLoad(vararg key: Any?, fetch: suspend () -> T): Load<T> {
-    var value by remember(*key) { mutableStateOf<T?>(null) }
+fun <T> rememberLoad(vararg key: Any?, keep: Boolean = true, fetch: suspend () -> T): Load<T> {
+    @Suppress("UNCHECKED_CAST")
+    var value by remember(*key) { mutableStateOf(if (keep) LoadCache.get(key.toList()) as T? else null) }
     var error by remember(*key) { mutableStateOf<String?>(null) }
     var loading by remember(*key) { mutableStateOf(true) }
     var attempt by remember(*key) { mutableIntStateOf(0) }
@@ -40,7 +68,9 @@ fun <T> rememberLoad(vararg key: Any?, fetch: suspend () -> T): Load<T> {
         loading = true
         error = null
         try {
-            value = fetch()
+            val fresh = fetch()
+            value = fresh
+            if (keep && fresh != null) LoadCache.put(key.toList(), fresh)
         } catch (cancel: CancellationException) {
             // The screen was left; the effect that replaces this one owns the state now.
             throw cancel

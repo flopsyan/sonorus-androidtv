@@ -14,7 +14,7 @@ import org.sonorus.tv.ui.screens.watch.VideoPlayer
 
 @Composable
 fun WatchScreen(videoId: Int, fromStart: Boolean, nav: Nav) {
-    val load = rememberLoad(videoId) { SonorusTvApp.instance.api.playerInfo(videoId).video }
+    val load = rememberLoad(videoId, keep = false) { SonorusTvApp.instance.api.playerInfo(videoId).video }
     Box(Modifier.fillMaxSize().background(Color.Black)) {
         LoadBox(load) { info -> VideoPlayer(info, fromStart, nav) }
     }

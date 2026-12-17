@@ -8,6 +8,7 @@ import kotlinx.coroutines.launch
 import kotlinx.serialization.json.JsonElement
 import org.sonorus.tv.data.model.Prefs
 import org.sonorus.tv.data.model.User
+import org.sonorus.tv.ui.LoadCache
 
 /** Whether this TV is signed in, and the account's video prefs. */
 class Account(
@@ -40,6 +41,7 @@ class Account(
 
     suspend fun login(server: String, user: String, pass: String) {
         api.login(server, user, pass)
+        LoadCache.clear()
         _loggedIn.value = true
         refresh()
     }
@@ -47,6 +49,7 @@ class Account(
     fun logout() {
         scope.launch {
             api.logout()
+            LoadCache.clear()
             _user.value = null
             _prefs.value = Prefs()
             _loggedIn.value = false
