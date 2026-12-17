@@ -7,6 +7,7 @@ import androidx.security.crypto.MasterKey
 import okhttp3.Cookie
 import okhttp3.CookieJar
 import okhttp3.HttpUrl
+import java.util.concurrent.ConcurrentHashMap
 
 /**
  * Server, credentials and the session cookie, encrypted.
@@ -29,18 +30,29 @@ class Session(context: Context) {
         )
     }
 
+    // EncryptedSharedPreferences decrypts on every read, and the server address is read for
+    // every poster on screen.
+    private val known = ConcurrentHashMap<String, String>()
+
+    private fun read(key: String): String = known.getOrPut(key) { prefs.getString(key, "") ?: "" }
+
+    private fun write(key: String, value: String) {
+        known[key] = value
+        prefs.edit().putString(key, value).apply()
+    }
+
     /** Base URL without a trailing slash. */
     var serverUrl: String
-        get() = prefs.getString(KEY_SERVER, "") ?: ""
-        private set(value) = prefs.edit().putString(KEY_SERVER, value.trimEnd('/')).apply()
+        get() = read(KEY_SERVER)
+        private set(value) = write(KEY_SERVER, value.trimEnd('/'))
 
     var username: String
-        get() = prefs.getString(KEY_USER, "") ?: ""
-        private set(value) = prefs.edit().putString(KEY_USER, value).apply()
+        get() = read(KEY_USER)
+        private set(value) = write(KEY_USER, value)
 
     var password: String
-        get() = prefs.getString(KEY_PASS, "") ?: ""
-        private set(value) = prefs.edit().putString(KEY_PASS, value).apply()
+        get() = read(KEY_PASS)
+        private set(value) = write(KEY_PASS, value)
 
     val isConfigured: Boolean get() = serverUrl.isNotEmpty() && username.isNotEmpty()
 
@@ -52,6 +64,7 @@ class Session(context: Context) {
 
     fun clear() {
         cookieJar.forget()
+        known.clear()
         prefs.edit().clear().apply()
     }
 
