@@ -1,5 +1,7 @@
 # Sonorus für Android TV
 
+Dieses Projekt ist gevibecodet: Der Code wurde mit KI (Claude Code) geschrieben.
+
 Filme und Serien von [Sonorus](https://github.com/flopsyan/sonorus), dem selbst
 gehosteten Mediaplayer, auf dem Fernseher. Die App braucht einen laufenden
 Sonorus-Server und läuft ab Android TV 8.0.
