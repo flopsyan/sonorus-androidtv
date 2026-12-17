@@ -8,7 +8,7 @@ import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonObject
-import kotlinx.serialization.json.decodeFromJsonElement
+import kotlinx.serialization.decodeFromString
 import kotlinx.serialization.json.put
 import okhttp3.FormBody
 import okhttp3.HttpUrl
@@ -125,7 +125,7 @@ class SonorusApi(private val session: Session) {
         build.toString().toRequestBody("application/json; charset=utf-8".toMediaType())
 
     /** A 401 means the cookie expired; the stored credentials log in again and the call is retried once. */
-    private suspend fun call(request: Request, retry: Boolean = true): JsonElement =
+    private suspend fun call(request: Request, retry: Boolean = true): Answer =
         withContext(Dispatchers.IO) {
             val answer = client.newCall(request).execute().use { res ->
                 Answer(res.body.string(), res.code, res.isSuccessful)
@@ -136,25 +136,39 @@ class SonorusApi(private val session: Session) {
                 return@withContext call(request.newBuilder().build(), retry = false)
             }
 
-            // Not JSON means a proxy answered instead of Sonorus; the status is the only clue.
-            val parsed = runCatching { json.parseToJsonElement(answer.text) }.getOrNull()
-                ?: throw ApiException("not_json", statusMessage(answer.status))
-
             if (!answer.ok) {
+                val parsed = runCatching { json.parseToJsonElement(answer.text) }.getOrNull()
+                    ?: throw notJson(answer.status)
                 val err = runCatching { json.decodeFromJsonElement(ApiError.serializer(), parsed) }.getOrNull()
                 throw ApiException(err?.error ?: "http_${answer.status}", err?.message ?: statusMessage(answer.status))
             }
-            parsed
+            answer
         }
 
+    // Not JSON means a proxy answered instead of Sonorus; the status is the only clue.
+    private fun notJson(status: Int) = ApiException("not_json", statusMessage(status))
+
+    // Off the main thread and straight from the text: a slow TV froze while a page decoded.
+    private suspend inline fun <reified T> answer(request: Request): T {
+        val answer = call(request)
+        return withContext(Dispatchers.Default) {
+            try {
+                json.decodeFromString<T>(answer.text)
+            } catch (failure: IllegalArgumentException) {
+                if (runCatching { json.parseToJsonElement(answer.text) }.isFailure) throw notJson(answer.status)
+                throw failure
+            }
+        }
+    }
+
     private suspend inline fun <reified T> get(path: String, query: Map<String, String?> = emptyMap()): T =
-        json.decodeFromJsonElement<T>(call(Request.Builder().url(url(path, query)).get().build()))
+        answer(Request.Builder().url(url(path, query)).get().build())
 
     private suspend inline fun <reified T> post(path: String, body: JsonObject = JsonObject(emptyMap())): T =
-        json.decodeFromJsonElement<T>(call(Request.Builder().url(url(path)).post(jsonBody(body)).build()))
+        answer(Request.Builder().url(url(path)).post(jsonBody(body)).build())
 
     private suspend inline fun <reified T> put(path: String, body: JsonObject): T =
-        json.decodeFromJsonElement<T>(call(Request.Builder().url(url(path)).put(jsonBody(body)).build()))
+        answer(Request.Builder().url(url(path)).put(jsonBody(body)).build())
 
     // --- Account ----------------------------------------------------------------
 
