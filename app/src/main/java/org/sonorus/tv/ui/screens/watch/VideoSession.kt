@@ -88,7 +88,7 @@ internal class VideoSession(context: Context, val info: PlayerInfo, private val 
     var mode by mutableStateOf("")
         private set
     private var offset = 0.0
-    // The force of the running attempt, so a re-login asks for the same stream again.
+    // The force of the running attempt, so a re-login or a seek asks for the same kind of stream again.
     private var force: String? = null
     var pending by mutableStateOf<Double?>(null)
         private set
@@ -152,7 +152,8 @@ internal class VideoSession(context: Context, val info: PlayerInfo, private val 
 
             override fun onIsPlayingChanged(isPlaying: Boolean) {
                 playing = isPlaying
-                if (!isPlaying) save()
+                // Failures count per attempt, or a few unrelated ones in a long film end in the error.
+                if (isPlaying) failed = 0 else save()
             }
 
             override fun onPlaybackStateChanged(state: Int) {
@@ -279,7 +280,8 @@ internal class VideoSession(context: Context, val info: PlayerInfo, private val 
             seekJob?.cancel()
             seekJob = scope.launch {
                 delay(VideoRules.SEEK_DEBOUNCE_MS)
-                load(target, paused = !player.playWhenReady)
+                // What failed as it is fails again at the new place.
+                load(target, force = force, paused = !player.playWhenReady)
             }
         }
         clock = target
