@@ -16,7 +16,9 @@ import kotlinx.serialization.json.put
  * only with Main10, because a good part of the library is 10-bit and a device
  * that stalls on it is worse off than one that gets an H.264 copy.
  * MPEG-2 is deliberately not reported: DVDs are interlaced, and only the
- * server's encode deinterlaces them.
+ * server's encode deinterlaces them. DTS is not reported either: media3 needs a
+ * separate decoder for DTS-HD, and E-AC-3 is what reaches the receiver as 5.1,
+ * so `surround` has the server convert other surround sound to it.
  */
 object VideoCaps {
 
@@ -38,7 +40,6 @@ object VideoCaps {
         val audio = listOfNotNull(
             "ac3".takeIf { has("audio/ac3") },
             "eac3".takeIf { has("audio/eac3") },
-            "dts".takeIf { has("audio/vnd.dts") },
             "truehd".takeIf { has("audio/true-hd") },
         )
         return buildJsonObject {
@@ -47,6 +48,7 @@ object VideoCaps {
             put("vp9", has("video/x-vnd.on2.vp9"))
             put("hevcMkv", true)
             put("tracks", true)
+            put("surround", has("audio/eac3"))
             put("audio", JsonArray(audio.map { JsonPrimitive(it) }))
         }
     }
