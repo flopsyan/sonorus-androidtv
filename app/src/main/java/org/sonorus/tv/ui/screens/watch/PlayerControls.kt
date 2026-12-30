@@ -261,6 +261,26 @@ private fun PlayerButton(icon: ImageVector, label: String, modifier: Modifier = 
     }
 }
 
+/** Looks focused while [armed]: OK reaches it although the focus stays with the player. */
+@Composable
+internal fun SkipIntroButton(armed: Boolean, onClick: () -> Unit, modifier: Modifier = Modifier) {
+    val colors = SonorusTheme.colors
+    Button(
+        onClick = onClick,
+        modifier = modifier,
+        colors = ButtonDefaults.colors(
+            containerColor = if (armed) colors.accent else colors.surface3,
+            contentColor = if (armed) colors.accentInk else colors.text,
+            focusedContainerColor = colors.accent,
+            focusedContentColor = colors.accentInk,
+        ),
+    ) {
+        Text("Intro überspringen")
+        Spacer(Modifier.width(8.dp))
+        Icon(Icons.Filled.SkipNext, null, modifier = Modifier.size(20.dp))
+    }
+}
+
 /** Offers the next episode near the end; it takes the focus only from the bare player, never from the controls. */
 @Composable
 internal fun NextCard(

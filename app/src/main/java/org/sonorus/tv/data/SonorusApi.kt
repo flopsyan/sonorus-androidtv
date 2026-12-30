@@ -1,5 +1,7 @@
 package org.sonorus.tv.data
 
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -200,7 +202,8 @@ class SonorusApi(private val session: Session) {
 
     suspend fun videoCollection(id: Int): CollectionResponse = get("/api/collections/$id")
 
-    suspend fun playerInfo(id: Int): PlayerInfoResponse = get("/api/videos/$id")
+    // The server names picture subtitles only to a client that says it can draw them.
+    suspend fun playerInfo(id: Int): PlayerInfoResponse = get("/api/videos/$id", mapOf("pictures" to "1"))
 
     suspend fun videoPlan(id: Int, start: Double, audio: Int?, caps: JsonObject, force: String?): PlanResponse =
         post("/api/videos/$id/plan", buildJsonObject {
@@ -211,6 +214,14 @@ class SonorusApi(private val session: Session) {
         })
 
     suspend fun subtitleCues(id: Int, key: String): CuesResponse = get("/api/videos/$id/subtitles/$key")
+
+    /** One line of a picture track, decoded off the main thread; null when the server does not hand it out. */
+    suspend fun subtitlePicture(id: Int, key: String, number: Int): Bitmap? = withContext(Dispatchers.IO) {
+        val request = Request.Builder().url(url("/api/videos/$id/subtitles/$key/$number.png")).build()
+        client.newCall(request).execute().use { res ->
+            if (res.isSuccessful) BitmapFactory.decodeStream(res.body.byteStream()) else null
+        }
+    }
 
     suspend fun setVideoProgress(id: Int, position: Double, completed: Boolean) {
         put<JsonElement>("/api/videos/$id/progress", buildJsonObject {

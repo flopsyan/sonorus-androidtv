@@ -101,6 +101,9 @@ internal class VideoSession(context: Context, val info: PlayerInfo, private val 
         private set
     var cues by mutableStateOf<List<Cue>>(emptyList())
         private set
+    /** Set while [cues] are pictures instead of text. */
+    var pictures by mutableStateOf<CuePictures?>(null)
+        private set
     var aspect by mutableFloatStateOf(16f / 9f)
         private set
     var playing by mutableStateOf(false)
@@ -119,6 +122,9 @@ internal class VideoSession(context: Context, val info: PlayerInfo, private val 
     var buffered by mutableDoubleStateOf(0.0)
         private set
     var nextDismissed by mutableStateOf(false)
+    /** A copied stream restarts at the keyframe before the jump, which can still be inside the intro. */
+    var introSkipped by mutableStateOf(false)
+        private set
     var picture by mutableStateOf<PictureShare?>(null)
         private set
     private val letterbox = Letterbox()
@@ -141,6 +147,7 @@ internal class VideoSession(context: Context, val info: PlayerInfo, private val 
     private var lastTick = 0L
 
     val duration: Double get() = info.duration
+    val nextLead: Double = VideoRules.nextLead(info.duration, info.credits)
 
     fun now(): Double = pending ?: VideoRules.clock(offset, player.currentPosition)
 
@@ -271,7 +278,8 @@ internal class VideoSession(context: Context, val info: PlayerInfo, private val 
     // so a row of presses on +10 does not start a row of ffmpegs.
     fun seek(t: Double) {
         val target = VideoRules.seekTarget(t, duration)
-        if (target < duration - VideoRules.NEXT_LEAD) nextDismissed = false
+        if (target < duration - nextLead) nextDismissed = false
+        if (info.intro != null && VideoRules.introAhead(info.intro, target)) introSkipped = false
         ended = false
         if (mode == "direct") {
             player.seekTo((target * 1000).toLong())
@@ -286,6 +294,12 @@ internal class VideoSession(context: Context, val info: PlayerInfo, private val 
         }
         clock = target
         save()
+    }
+
+    fun skipIntro() {
+        val intro = info.intro ?: return
+        introSkipped = true
+        seek(intro.end)
     }
 
     /** One press or repeat of a seek key; a lost key-up still lands after the debounce. */
@@ -316,6 +330,7 @@ internal class VideoSession(context: Context, val info: PlayerInfo, private val 
     fun pickSubtitle(key: String?, remember: Boolean = true) {
         sub = key
         cues = emptyList()
+        pictures = null
         val seq = ++subSeq
         val track = info.subtitles.firstOrNull { it.key == key }
         if (remember) {
@@ -332,6 +347,9 @@ internal class VideoSession(context: Context, val info: PlayerInfo, private val 
                 }
                 if (seq != subSeq) return@launch
                 if (!answer.pending) {
+                    pictures = answer.canvas?.let { canvas ->
+                        CuePictures(canvas, scope) { api.subtitlePicture(info.id, track.key, it) }
+                    }
                     cues = answer.cues
                     if (told) notice = "Untertitel sind da."
                     return@launch

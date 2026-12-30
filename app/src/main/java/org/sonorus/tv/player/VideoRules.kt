@@ -2,6 +2,7 @@ package org.sonorus.tv.player
 
 import org.sonorus.tv.data.model.AudioInfo
 import org.sonorus.tv.data.model.Cue
+import org.sonorus.tv.data.model.Intro
 import org.sonorus.tv.data.model.SubtitleInfo
 import kotlin.math.abs
 
@@ -48,13 +49,28 @@ object VideoRules {
         return (usable.firstOrNull { !it.forced && !it.sdh } ?: usable.firstOrNull())?.key
     }
 
-    fun cueText(cues: List<Cue>, at: Double): List<String> = cues.filter { it.s <= at && at <= it.e }.map { it.t }
+    // Without its end: a disc often starts a line in the very moment the one before it ends.
+    fun activeCues(cues: List<Cue>, at: Double): List<Cue> = cues.filter { it.s <= at && at < it.e }
 
-    fun showNext(duration: Double, at: Double, seeking: Boolean, dismissed: Boolean, ended: Boolean): Boolean {
-        val left = duration - at
-        return duration >= 120 && !dismissed && ((left <= NEXT_LEAD && left > 0.3 && !seeking) || ended)
+    /** What comes on next, all of it when several lines start together. */
+    fun nextCues(cues: List<Cue>, at: Double): List<Cue> {
+        val start = cues.firstOrNull { it.s > at }?.s ?: return emptyList()
+        return cues.filter { it.s == start }
     }
 
-    fun nextFill(duration: Double, at: Double, autoplay: Boolean, ended: Boolean): Float =
-        if (autoplay && !ended) (1 - (duration - at) / NEXT_LEAD).toFloat().coerceIn(0f, 1f) else 0f
+    fun showIntro(intro: Intro?, at: Double, loading: Boolean, skipped: Boolean): Boolean =
+        intro != null && !loading && !skipped && at >= intro.start && introAhead(intro, at)
+
+    fun introAhead(intro: Intro, at: Double): Boolean = at < intro.end - 1
+
+    /** How long before the end the next episode is offered: with the credits, where the server found them. */
+    fun nextLead(duration: Double, credits: Double?): Double = if (credits != null) duration - credits else NEXT_LEAD
+
+    fun showNext(duration: Double, lead: Double, at: Double, seeking: Boolean, dismissed: Boolean, ended: Boolean): Boolean {
+        val left = duration - at
+        return duration >= 120 && !dismissed && ((left <= lead && left > 0.3 && !seeking) || ended)
+    }
+
+    fun nextFill(duration: Double, lead: Double, at: Double, autoplay: Boolean, ended: Boolean): Float =
+        if (autoplay && !ended) (1 - (duration - at) / lead).toFloat().coerceIn(0f, 1f) else 0f
 }

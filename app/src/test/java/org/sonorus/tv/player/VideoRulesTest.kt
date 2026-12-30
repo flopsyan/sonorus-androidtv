@@ -7,6 +7,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.sonorus.tv.data.model.AudioInfo
 import org.sonorus.tv.data.model.Cue
+import org.sonorus.tv.data.model.Intro
 import org.sonorus.tv.data.model.SubtitleInfo
 
 class VideoRulesTest {
@@ -117,8 +118,13 @@ class VideoRulesTest {
     }
 
     @Test
-    fun `an image subtitle is never the default`() {
+    fun `a track the server cannot hand out is never the default`() {
         assertNull(VideoRules.defaultSubtitle(subs, "eng"))
+    }
+
+    @Test
+    fun `a picture track is a default like any other`() {
+        assertEquals("s7", VideoRules.defaultSubtitle(subs + SubtitleInfo(key = "s7", lang = "eng", supported = true, picture = true), "eng"))
     }
 
     @Test
@@ -127,36 +133,88 @@ class VideoRulesTest {
     }
 
     @Test
-    fun `cues on screen are those around the moment, both ends included`() {
-        val cues = listOf(Cue(1.0, 3.0, "a"), Cue(2.5, 4.0, "b"), Cue(5.0, 6.0, "c"))
-        assertEquals(listOf("a", "b"), VideoRules.cueText(cues, 2.5))
-        assertEquals(listOf("b"), VideoRules.cueText(cues, 4.0))
-        assertEquals(emptyList<String>(), VideoRules.cueText(cues, 4.5))
+    fun `cues on screen are those around the moment, their end no longer included`() {
+        val cues = listOf(Cue(1.0, 3.0, "a"), Cue(2.5, 4.0, "b"), Cue(4.0, 6.0, "c"))
+        fun at(t: Double) = VideoRules.activeCues(cues, t).map { it.t }
+        assertEquals(listOf("a", "b"), at(2.5))
+        assertEquals(listOf("c"), at(4.0))
+        assertEquals(emptyList<String>(), at(6.0))
     }
 
     @Test
+    fun `the next cues are all that start together, and none after the last`() {
+        val cues = listOf(Cue(1.0, 3.0, "a"), Cue(5.0, 6.0, "b"), Cue(5.0, 6.0, "c"), Cue(7.0, 8.0, "d"))
+        assertEquals(listOf("b", "c"), VideoRules.nextCues(cues, 1.0).map { it.t })
+        assertEquals(emptyList<Cue>(), VideoRules.nextCues(cues, 7.0))
+    }
+
+    // Breaking Bad S2E2.
+    private val intro = Intro(start = 75.5, end = 95.4)
+
+    private fun intro(at: Double, loading: Boolean = false, skipped: Boolean = false) =
+        VideoRules.showIntro(intro, at, loading, skipped)
+
+    @Test
+    fun `the intro button shows from its start to a second before its end`() {
+        assertFalse(intro(75.4))
+        assertTrue(intro(75.5))
+        assertTrue(intro(94.3))
+        assertFalse(intro(94.4))
+    }
+
+    @Test
+    fun `the intro button waits for the stream and stays away once pressed`() {
+        assertFalse(intro(80.0, loading = true))
+        // A copied stream comes back at the keyframe before the intro's end.
+        assertFalse(intro(91.2, skipped = true))
+    }
+
+    @Test
+    fun `no intro, no button`() {
+        assertFalse(VideoRules.showIntro(null, 80.0, loading = false, skipped = false))
+    }
+
+    private fun next(
+        at: Double,
+        credits: Double? = null,
+        duration: Double = 1800.0,
+        seeking: Boolean = false,
+        dismissed: Boolean = false,
+        ended: Boolean = false,
+    ) = VideoRules.showNext(duration, VideoRules.nextLead(duration, credits), at, seeking, dismissed, ended)
+
+    @Test
     fun `the next card shows in the last thirty seconds`() {
-        assertFalse(VideoRules.showNext(1800.0, 1769.0, seeking = false, dismissed = false, ended = false))
-        assertTrue(VideoRules.showNext(1800.0, 1770.0, seeking = false, dismissed = false, ended = false))
-        assertFalse(VideoRules.showNext(1800.0, 1799.8, seeking = false, dismissed = false, ended = false))
+        assertFalse(next(1769.0))
+        assertTrue(next(1770.0))
+        assertFalse(next(1799.8))
+    }
+
+    @Test
+    fun `with known credits the next card shows when they begin, earlier or later than that`() {
+        assertFalse(next(1719.9, credits = 1720.0))
+        assertTrue(next(1720.0, credits = 1720.0))
+        assertFalse(next(1775.0, credits = 1782.0))
+        assertTrue(next(1782.0, credits = 1782.0))
     }
 
     @Test
     fun `the next card waits for a jump and stays away once dismissed`() {
-        assertFalse(VideoRules.showNext(1800.0, 1780.0, seeking = true, dismissed = false, ended = false))
-        assertFalse(VideoRules.showNext(1800.0, 1780.0, seeking = false, dismissed = true, ended = false))
+        assertFalse(next(1780.0, seeking = true))
+        assertFalse(next(1780.0, dismissed = true))
     }
 
     @Test
     fun `the next card shows at the end, but never after a clip under two minutes`() {
-        assertTrue(VideoRules.showNext(1800.0, 1800.0, seeking = false, dismissed = false, ended = true))
-        assertFalse(VideoRules.showNext(90.0, 80.0, seeking = false, dismissed = false, ended = true))
+        assertTrue(next(1800.0, ended = true))
+        assertFalse(next(80.0, duration = 90.0, ended = true))
     }
 
     @Test
-    fun `the countdown fills over the last thirty seconds, only with autoplay`() {
-        assertEquals(0.5f, VideoRules.nextFill(1800.0, 1785.0, autoplay = true, ended = false), 1e-6f)
-        assertEquals(0f, VideoRules.nextFill(1800.0, 1785.0, autoplay = false, ended = false), 0f)
-        assertEquals(0f, VideoRules.nextFill(1800.0, 1800.0, autoplay = true, ended = true), 0f)
+    fun `the countdown fills over the time the card is up, only with autoplay`() {
+        assertEquals(0.5f, VideoRules.nextFill(1800.0, 30.0, 1785.0, autoplay = true, ended = false), 1e-6f)
+        assertEquals(0.5f, VideoRules.nextFill(1800.0, 80.0, 1760.0, autoplay = true, ended = false), 1e-6f)
+        assertEquals(0f, VideoRules.nextFill(1800.0, 30.0, 1785.0, autoplay = false, ended = false), 0f)
+        assertEquals(0f, VideoRules.nextFill(1800.0, 30.0, 1800.0, autoplay = true, ended = true), 0f)
     }
 }

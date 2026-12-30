@@ -12,6 +12,7 @@ import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.layout.Box
@@ -24,6 +25,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -52,6 +54,8 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Constraints
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
@@ -67,6 +71,7 @@ import org.sonorus.tv.SonorusTvApp
 import org.sonorus.tv.data.model.PlayerInfo
 import org.sonorus.tv.player.Letterbox
 import org.sonorus.tv.player.PictureShare
+import org.sonorus.tv.player.PictureSubs
 import org.sonorus.tv.player.VideoRules
 import org.sonorus.tv.ui.Nav
 import org.sonorus.tv.ui.VideoFmt
@@ -80,6 +85,7 @@ import kotlin.math.roundToInt
 private const val HIDE_AFTER_MS = 4_000L
 private const val SAMPLE_W = 192
 private const val SAMPLE_H = 108
+private val ABOVE_CONTROLS = 190.dp
 
 /**
  * The player itself keeps the focus until Up or Down enters the controls, so OK pauses and
@@ -113,10 +119,18 @@ internal fun VideoPlayer(info: PlayerInfo, fromStart: Boolean, nav: Nav) {
         poked = SystemClock.uptimeMillis()
     }
 
+    fun introShown() = session.error == null &&
+        VideoRules.showIntro(info.intro, session.held ?: session.clock, session.pending != null, session.introSkipped)
+
     fun hide() {
         controls = false
-        if (controlsFocused) runCatching { rootFocus.requestFocus() }
+        // Up leads from the controls to the intro button; left there, the arrows would not seek.
+        if (controlsFocused || introShown()) runCatching { rootFocus.requestFocus() }
     }
+
+    // The button never takes the focus itself, or Left and Right would stop seeking; OK is passed on to it.
+    // A paused film keeps OK for going on.
+    fun okSkips() = rootFocused && session.wantsPlay && introShown()
 
     fun goNext() {
         val next = info.next ?: return
@@ -158,13 +172,16 @@ internal fun VideoPlayer(info: PlayerInfo, fromStart: Boolean, nav: Nav) {
         val down = e.type == KeyEventType.KeyDown
         val first = down && e.nativeKeyEvent.repeatCount == 0
         when (e.key) {
-            Key.DirectionCenter, Key.Enter, Key.NumPadEnter -> if (first) { session.toggle(); poke() }
+            Key.DirectionCenter, Key.Enter, Key.NumPadEnter -> if (first) {
+                if (okSkips()) session.skipIntro() else { session.toggle(); poke() }
+            }
             Key.DirectionLeft, Key.DirectionRight -> {
                 if (!rootFocused) return false
                 seekKey(down, if (e.key == Key.DirectionLeft) -VideoRules.SKIP else VideoRules.SKIP)
             }
             Key.DirectionUp, Key.DirectionDown -> {
-                if (shown() && !rootFocused) return false
+                // From the card and the intro button the focus search finds no way down: the controls span the screen.
+                if (shown() && controlsFocused) return false
                 if (first) { poke(); focusSpot = FocusSpot.PLAY }
             }
             else -> return false
@@ -304,6 +321,17 @@ internal fun VideoPlayer(info: PlayerInfo, fromStart: Boolean, nav: Nav) {
             )
         }
 
+        val showsIntro by remember(session) { derivedStateOf(::introShown) }
+        if (showsIntro) {
+            SkipIntroButton(
+                armed = rootFocused && session.wantsPlay,
+                onClick = session::skipIntro,
+                modifier = Modifier
+                    .align(Alignment.BottomEnd)
+                    .padding(end = PageGutter, bottom = if (visible) ABOVE_CONTROLS else 40.dp),
+            )
+        }
+
         UpNext(session, autoplay, lifted = visible, grabFocus = rootFocused, onPlay = ::goNext)
 
         session.notice?.let {
@@ -350,7 +378,11 @@ internal fun VideoPlayer(info: PlayerInfo, fromStart: Boolean, nav: Nav) {
 /** The server's cues, sized for a screen three metres away and lifted over the controls. */
 @Composable
 private fun BoxScope.Subtitles(session: VideoSession, lifted: Boolean) {
-    val lines = VideoRules.cueText(session.cues, session.clock)
+    session.pictures?.let {
+        PictureSubtitles(session, it, lifted)
+        return
+    }
+    val lines = VideoRules.activeCues(session.cues, session.clock).map { it.t }
     if (lines.isEmpty()) return
     val text = remember(lines) { CueMarkup.annotated(lines) }
     Text(
@@ -365,10 +397,31 @@ private fun BoxScope.Subtitles(session: VideoSession, lifted: Boolean) {
         ),
         modifier = Modifier
             .align(Alignment.BottomCenter)
-            .padding(bottom = if (lifted) 190.dp else 44.dp, start = 96.dp, end = 96.dp)
+            .padding(bottom = if (lifted) ABOVE_CONTROLS else 44.dp, start = 96.dp, end = 96.dp)
             .background(Color(0x73000000), RoundedCornerShape(6.dp))
             .padding(horizontal = 12.dp, vertical = 4.dp),
     )
+}
+
+/** Placed on the picture as it fits the screen: zoomed along with "Bild füllen", a wide line would lose its ends. */
+@Composable
+private fun PictureSubtitles(session: VideoSession, pictures: CuePictures, lifted: Boolean) {
+    val active by remember(pictures) { derivedStateOf { VideoRules.activeCues(session.cues, session.clock) } }
+    val coming by remember(pictures) { derivedStateOf { VideoRules.nextCues(session.cues, session.clock) } }
+    LaunchedEffect(pictures, active, coming) { pictures.keep(active + coming) }
+
+    Canvas(Modifier.fillMaxSize()) {
+        val canvas = PictureSubs.canvas(size.width, size.height, session.aspect, pictures.canvas)
+        val floor = size.height - if (lifted) ABOVE_CONTROLS.toPx() else 0f
+        PictureSubs.places(active, canvas, pictures.canvas, floor).forEachIndexed { index, place ->
+            val picture = pictures[active[index]] ?: return@forEachIndexed
+            drawImage(
+                picture,
+                dstOffset = IntOffset(place.left.roundToInt(), place.top.roundToInt()),
+                dstSize = IntSize(place.width.roundToInt(), place.height.roundToInt()),
+            )
+        }
+    }
 }
 
 @Composable
@@ -382,15 +435,15 @@ private fun BoxScope.UpNext(
     val next = session.info.next ?: return
     val at = session.clock
     val seeking = session.pending != null || session.held != null
-    if (!VideoRules.showNext(session.duration, at, seeking, session.nextDismissed, session.ended)) return
+    if (!VideoRules.showNext(session.duration, session.nextLead, at, seeking, session.nextDismissed, session.ended)) return
     NextCard(
         label = VideoFmt.episodeCode(next.season, next.episode, next.episodeEnd) +
             if (next.name.isNotEmpty()) " · ${next.name}" else "",
-        fill = VideoRules.nextFill(session.duration, at, autoplay, session.ended),
+        fill = VideoRules.nextFill(session.duration, session.nextLead, at, autoplay, session.ended),
         grabFocus = grabFocus,
         onPlay = onPlay,
         onDismiss = { session.nextDismissed = true },
-        modifier = Modifier.align(Alignment.BottomEnd).padding(end = PageGutter, bottom = if (lifted) 190.dp else 40.dp),
+        modifier = Modifier.align(Alignment.BottomEnd).padding(end = PageGutter, bottom = if (lifted) ABOVE_CONTROLS else 40.dp),
     )
 }
 

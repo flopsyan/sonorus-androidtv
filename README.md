@@ -14,6 +14,7 @@ Sonorus-Server und läuft ab Android TV 8.0.
 - **Spielt ab, was der Fernseher kann**: die Datei direkt, sonst wandelt der
   Server nur um, was nötig ist.
 - **Ton und Untertitel** wählbar, die Sprachwahl gilt fürs ganze Konto.
+- **Intro überspringen** mit OK, sobald der Knopf dafür erscheint.
 - **Nächste Folge** startet am Ende von selbst, abschaltbar.
 - **Bild füllen** zoomt Filme mit eingebrannten schwarzen Balken auf die volle
   Breite, ohne Bild abzuschneiden.

@@ -234,7 +234,12 @@ data class SubtitleInfo(
     val sdh: Boolean = false,
     val supported: Boolean = false,
     val external: Boolean = false,
+    val picture: Boolean = false,
 )
+
+/** In seconds. */
+@Serializable
+data class Intro(val start: Double = 0.0, val end: Double = 0.0)
 
 /** Everything the player needs to start one video and to know what follows it. */
 @Serializable
@@ -249,6 +254,9 @@ data class PlayerInfo(
     val still: String? = null,
     val duration: Double = 0.0,
     val progress: VideoProgress = VideoProgress(),
+    val intro: Intro? = null,
+    /** Where the credits begin, in seconds. */
+    val credits: Double? = null,
     val audio: List<AudioInfo> = emptyList(),
     val subtitles: List<SubtitleInfo> = emptyList(),
     val next: VideoEpisode? = null,
@@ -265,12 +273,29 @@ data class PlaybackPlan(
     val url: String = "",
 )
 
-/** One subtitle line: from, to, text. The server's own short names. */
+/** One subtitle line: from, to, text. A picture has its number [i] and its place on the canvas instead of [t]. */
 @Serializable
-data class Cue(val s: Double = 0.0, val e: Double = 0.0, val t: String = "")
+data class Cue(
+    val s: Double = 0.0,
+    val e: Double = 0.0,
+    val t: String = "",
+    val x: Int = 0,
+    val y: Int = 0,
+    val w: Int = 0,
+    val h: Int = 0,
+    val i: Int = 0,
+)
+
+/** The full frame of the disc that a picture track places its lines on. */
+@Serializable
+data class CueCanvas(val w: Int = 0, val h: Int = 0)
 
 @Serializable
-data class CuesResponse(val pending: Boolean = false, val cues: List<Cue> = emptyList())
+data class CuesResponse(
+    val pending: Boolean = false,
+    val canvas: CueCanvas? = null,
+    val cues: List<Cue> = emptyList(),
+)
 
 @Serializable
 data class PlayerInfoResponse(val video: PlayerInfo = PlayerInfo())
